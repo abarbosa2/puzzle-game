@@ -9,8 +9,12 @@
 (() => {
   // ---------- État du jeu ----------
   const size = 4; // taille de la grille (4 × 4)
-  let tiles = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 0]; // 0 = case vide
+  let tiles = []; // la grille : rempli par startGame(), 0 = case vide
   let draggedIndex = null; // position de la tuile en train d'être glissée (null = aucune)
+  let moves = 0; // nombre de coups joués
+  let seconds = 0; // durée de la partie, en secondes
+  let timerId = null; // identifiant du chrono (setInterval), pour pouvoir l'arrêter
+  let isLocked = false; // true quand la partie est gagnée : plus aucun déplacement
 
   // ---------- Règles du jeu ----------
 
@@ -33,14 +37,18 @@
    */
   function moveTile(index) {
     const emptyIndex = tiles.indexOf(0);
-    if (!isAdjacent(index, emptyIndex)) {
+    if (isLocked || !isAdjacent(index, emptyIndex)) {
       return;
     }
     [tiles[index], tiles[emptyIndex]] = [tiles[emptyIndex], tiles[index]];
+    moves++;
+    updateStats();
     renderGrid();
     checkWin();
   }
-  // Si la tuile ne touche pas la case vide : return = on s'arrête, rien ne bouge
+  // Si la partie est gagnée (isLocked) ou si la tuile ne touche pas la case vide :
+  // return = on s'arrête, rien ne bouge
+  // moves++ ajoute 1 au compteur de coups, puis updateStats() l'affiche
   // [a, b] = [b, a] : déstructuration (ES6), échange les deux valeurs du tableau
   // renderGrid() : on change le tableau, puis on redessine
   // checkWin() : après chaque déplacement, on regarde si le joueur a gagné
@@ -48,31 +56,145 @@
   /**
    * Vérifie si la grille est dans l'ordre : 1, 2, 3, ..., puis la case vide à la fin.
    */
-  function isSolved() {
-    return tiles.every((value, index) =>
-      index === tiles.length - 1 ? value === 0 : value === index + 1,
+  function isSolved(grid) {
+    return grid.every((value, index) =>
+      index === grid.length - 1 ? value === 0 : value === index + 1,
     );
   }
-  // tiles.every(...) = « est-ce que TOUTES les cases respectent la règle ? » (true ou false)
-  // Dernière case (index === tiles.length - 1) : elle doit être vide (value === 0)
+  // isSolved reçoit la grille à vérifier (grid) : on peut l'utiliser pour tiles ET pour une grille mélangée
+  // grid.every(...) = « est-ce que TOUTES les cases respectent la règle ? » (true ou false)
+  // Dernière case (index === grid.length - 1) : elle doit être vide (value === 0)
   // Toutes les autres : la valeur doit être sa position + 1 (case 0 → 1, case 1 → 2, ...)
   // condition ? siVrai : siFaux = opérateur ternaire, un « if / else » en une ligne
 
   /**
-   * Affiche un message de félicitations si la partie est gagnée.
+   * Si la partie est gagnée : bloque le plateau, arrête le chrono et affiche l'overlay.
    */
   function checkWin() {
-    if (!isSolved()) {
+    if (!isSolved(tiles)) {
       return;
     }
-    setTimeout(() => {
-      alert('Bravo, tu as gagné ! 🎉');
-    }, 100);
+    isLocked = true;
+    stopTimer();
+    renderGrid();
+    showWin();
   }
   // Si la grille n'est pas résolue : return = on ne fait rien
-  // setTimeout(..., 100) attend 100 millisecondes avant l'alert,
-  // pour que le navigateur ait le temps d'afficher la dernière tuile à sa place.
-  // (Amélioration niveau 1 : remplacer l'alert par l'overlay « Solved! » du prof)
+  // isLocked = true : plus aucune tuile ne peut bouger
+  // stopTimer() : le chrono s'arrête
+  // renderGrid() : on redessine pour retirer is-draggable (plus de survol jaune)
+  // showWin() : affiche l'overlay « Solved! » (remplace l'ancien alert)
+
+  // ---------- Mélange ----------
+
+  /**
+   * Crée la grille résolue : [1, 2, ..., 15, 0] pour une grille 4 × 4.
+   */
+  function createSolvedGrid() {
+    const total = size * size;
+    return Array.from({ length: total }, (_, index) => (index + 1) % total);
+  }
+  // total = nombre de cases (4 × 4 = 16)
+  // Array.from({ length: total }, ...) crée un tableau de 16 cases, rempli par la fonction
+  // (index + 1) % total : case 0 → 1, case 1 → 2, ..., case 14 → 15, et case 15 → 16 % 16 = 0 (la case vide)
+  // _ = on n'utilise pas ce paramètre (la valeur), seulement l'index
+
+  /**
+   * Renvoie une copie mélangée d'un tableau (algorithme de Fisher-Yates).
+   */
+  function shuffle(values) {
+    const shuffled = [...values];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    return shuffled;
+  }
+  // [...values] = copie du tableau (opérateur spread, ES6) : on ne modifie pas l'original
+  // On part de la dernière case et on remonte :
+  // pour chaque case i, on tire au hasard une case j entre 0 et i, puis on échange les deux.
+  // Chaque ordre possible a la même chance de sortir : c'est un mélange équitable.
+
+  /**
+   * Compte les inversions : les paires où un grand nombre est placé avant un plus petit.
+   */
+  function countInversions(grid) {
+    const numbers = grid.filter((value) => value !== 0);
+    let inversions = 0;
+    for (let i = 0; i < numbers.length; i++) {
+      for (let j = i + 1; j < numbers.length; j++) {
+        if (numbers[i] > numbers[j]) {
+          inversions++;
+        }
+      }
+    }
+    return inversions;
+  }
+  // grid.filter(...) garde tous les nombres sauf 0 : la case vide ne compte pas
+  // Deux boucles : on compare chaque nombre (i) avec TOUS ceux qui sont après lui (j)
+  // Exemple : [2, 1, 3] → 2 est avant 1 → 1 inversion
+
+  /**
+   * Vérifie si une grille mélangée peut être résolue.
+   */
+  function isSolvable(grid) {
+    const inversions = countInversions(grid);
+    if (size % 2 === 1) {
+      return inversions % 2 === 0;
+    }
+    const emptyRowFromBottom = size - Math.floor(grid.indexOf(0) / size);
+    return (inversions + emptyRowFromBottom) % 2 === 1;
+  }
+  // Un déplacement ne peut jamais changer la « parité » (pair / impair) d'une grille.
+  // Donc une grille dont la parité est différente de la grille résolue ne pourra JAMAIS être gagnée.
+  // Largeur impaire (3 × 3, 5 × 5) : résoluble si le nombre d'inversions est PAIR.
+  // Largeur paire (4 × 4) : on ajoute la ligne de la case vide, comptée depuis le bas (1 = dernière ligne).
+  //   Résoluble si inversions + ligne depuis le bas est IMPAIR.
+  // x % 2 === 0 → x est pair ; x % 2 === 1 → x est impair
+
+  /**
+   * Crée une grille mélangée, résoluble et pas déjà résolue.
+   */
+  function createShuffledGrid() {
+    let grid = shuffle(createSolvedGrid());
+    while (!isSolvable(grid) || isSolved(grid)) {
+      grid = shuffle(grid);
+    }
+    return grid;
+  }
+  // On mélange, et tant que (while) la grille est impossible OU déjà gagnée, on remélange.
+  // En moyenne il faut 2 essais : la moitié des mélanges sont résolubles.
+
+  // ---------- Partie ----------
+
+  /**
+   * Lance une nouvelle partie : mélange la grille, remet tout à zéro et lance le chrono.
+   */
+  function startGame() {
+    tiles = createShuffledGrid();
+    moves = 0;
+    isLocked = false;
+    hideWin();
+    startTimer();
+    updateStats();
+    renderGrid();
+  }
+  // tiles = ... remplace la grille par une nouvelle grille mélangée (c'est pour ça que tiles est en let)
+  // moves = 0 et isLocked = false : nouvelle partie, compteur à zéro, plateau débloqué
+  // hideWin() cache l'overlay de la partie précédente
+  // startTimer() remet le temps à 0 et lance le chrono, updateStats() affiche « 0 » et « 00:00 »
+
+  /**
+   * Branche les boutons « Start a new game » et « Play again » (une seule fois).
+   */
+  function setupButtons() {
+    document.querySelector('#btn-start').addEventListener('click', startGame);
+    document.querySelector('.btn-win').addEventListener('click', startGame);
+  }
+  // #btn-start = le bouton « Start a new game », .btn-win = le bouton « Play again » de l'overlay
+  // addEventListener('click', startGame) : à chaque clic, on lance startGame()
+  // Attention : on écrit startGame SANS parenthèses. On donne la fonction au bouton,
+  // pour qu'il l'appelle lui-même au moment du clic. Avec startGame(), elle s'exécuterait tout de suite.
 
   // ---------- Affichage ----------
 
@@ -86,7 +208,7 @@
     if (value !== 0) {
       tile.textContent = value;
     }
-    if (value !== 0 && isAdjacent(index, tiles.indexOf(0))) {
+    if (!isLocked && value !== 0 && isAdjacent(index, tiles.indexOf(0))) {
       tile.classList.add('is-draggable');
       tile.draggable = true;
     }
@@ -101,7 +223,8 @@
   // Si la valeur est 0, on n'écrit rien du tout. La tuile reste complètement vide : <div class="grid-tile"></div>.
   // Le CSS la détecte avec :empty et la dessine en pointillés. C'est la case vide !
   // tiles.indexOf(0) donne la position de la case vide
-  // Si la tuile touche la case vide : on ajoute is-draggable (survol jaune) et draggable = true
+  // Si la partie n'est pas bloquée (!isLocked) et que la tuile touche la case vide :
+  // on ajoute is-draggable (survol jaune) et draggable = true
   // return tile renvoie la tuile fabriquée à celui qui a appelé la fonction.
 
   /**
@@ -119,6 +242,74 @@
   // gridContainer.innerHTML = '' vide la grille avant de la redessiner (sinon les tuiles s'accumulent).
   // forEach((value, index)) : value = QUI est la tuile, index = OÙ elle est
   // appendChild(...) pose la tuile dans la grille.
+
+  /**
+   * Transforme un nombre de secondes en texte « MM:SS » (ex. 83 → « 01:23 »).
+   */
+  function formatTime(totalSeconds) {
+    const minutes = Math.floor(totalSeconds / 60);
+    const rest = totalSeconds % 60;
+    return `${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+  }
+  // Math.floor(totalSeconds / 60) = nombre de minutes complètes (83 / 60 → 1)
+  // totalSeconds % 60 = les secondes qui restent (83 % 60 → 23)
+  // String(...) transforme le nombre en texte, padStart(2, '0') ajoute un 0 devant si besoin (1 → « 01 »)
+  // `...${...}...` = template literal (ES6) : on insère des valeurs dans un texte
+
+  /**
+   * Affiche le nombre de coups et le temps dans les cases « Moves » et « Time ».
+   */
+  function updateStats() {
+    document.querySelector('.stat-moves .stat-value').textContent = moves;
+    document.querySelector('.stat-time .stat-value').textContent =
+      formatTime(seconds);
+  }
+  // '.stat-moves .stat-value' = l'élément .stat-value qui se trouve DANS .stat-moves
+
+  /**
+   * Affiche l'overlay « Solved! » avec le nombre de coups et le temps.
+   */
+  function showWin() {
+    const moveLabel = moves === 1 ? 'move' : 'moves';
+    document.querySelector('.win-meta').textContent =
+      `${moves} ${moveLabel} · ${formatTime(seconds)}`;
+    document.querySelector('.win').hidden = false;
+  }
+  // moveLabel : « 1 move » au singulier, « 42 moves » au pluriel (opérateur ternaire)
+  // hidden = false retire l'attribut hidden du HTML : l'overlay apparaît
+
+  /**
+   * Cache l'overlay « Solved! ».
+   */
+  function hideWin() {
+    document.querySelector('.win').hidden = true;
+  }
+
+  // ---------- Chrono ----------
+
+  /**
+   * Remet le chrono à zéro et le lance : +1 seconde toutes les 1000 ms.
+   */
+  function startTimer() {
+    stopTimer();
+    seconds = 0;
+    timerId = setInterval(() => {
+      seconds++;
+      updateStats();
+    }, 1000);
+  }
+  // stopTimer() d'abord : sinon, à chaque nouvelle partie, un chrono de plus tournerait en même temps
+  // setInterval(fonction, 1000) exécute la fonction toutes les 1000 millisecondes (= 1 seconde)
+  // Il renvoie un identifiant (timerId) qui sert à l'arrêter plus tard
+
+  /**
+   * Arrête le chrono.
+   */
+  function stopTimer() {
+    clearInterval(timerId);
+    timerId = null;
+  }
+  // clearInterval(timerId) arrête le setInterval qui porte cet identifiant
 
   // ---------- Glisser-déposer ----------
 
@@ -204,12 +395,14 @@
   // Wait for the DOM to be fully loaded before running the main function
   document.addEventListener('DOMContentLoaded', () => {
     setupDragAndDrop();
-    renderGrid();
+    setupButtons();
+    startGame();
   });
   // Quand cet événement se produit, exécute cette fonction
   // DOMContentLoaded = se déclenche quand tout le HTML a été lu
   // setupDragAndDrop() = branche le glisser-déposer une seule fois
-  // renderGrid() = affiche la grille quand la page est prête
+  // setupButtons() = branche les boutons « Start a new game » et « Play again » une seule fois
+  // startGame() = mélange la grille et l'affiche quand la page est prête
 
   // Handle unmanaged errors
   window.onerror = (message, source, lineno, colno, error) => {
