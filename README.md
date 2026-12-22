@@ -1,6 +1,6 @@
 ## 🎮 Démo en ligne
 
-https://ana-barbosalobo.github.io/puzzle-game/
+https://abarbosa2.github.io/puzzle-game/
 
 # Javascript basics through a puzzle game
 
